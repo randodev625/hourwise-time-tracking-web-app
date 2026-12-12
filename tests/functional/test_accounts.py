@@ -1,6 +1,7 @@
 """Normal browser navigation for visitors, the administrator and two timekeepers."""
 import csv
 import io
+import time
 from urllib.parse import urlsplit
 
 
@@ -64,3 +65,15 @@ def check(lab):
     assert urlsplit(page.url).path == '/login'
     assert session_cookie(page)['value'] != current['value']
     print('PASS installer lock, admin settings, session renewal and logout', flush=True)
+
+    # Shorten only this synthetic browser's cookie lifetime, leaving the server unchanged.
+    lab.login()
+    cookie = session_cookie(lab.page)
+    assert cookie['expires'] > time.time()
+    cookie['expires'] = time.time() + 2
+    lab.page.context.add_cookies([cookie])
+    time.sleep(3)
+    assert not any(c['name'] == 'tt_sess' for c in lab.page.context.cookies())
+    lab.go('/track')
+    assert urlsplit(lab.page.url).path == '/login'
+    print('PASS browser cookie expiry requires sign-in', flush=True)
