@@ -1207,13 +1207,36 @@ function buildTimeRecordsQuery($filters = []) {
         $params[':category_name'] = "%{$filters['category_name']}%";
     }
 
-    if (!empty($filters['start_date'])) {
-        $sql .= " AND tr.start_time >= :start";
-        $params[':start'] = $filters['start_date'] . ' 00:00:00';
+    $tz = user_timezone_object();
+    $utc = new DateTimeZone('UTC');
+    foreach (['start_date', 'end_date'] as $key) {
+        if (empty($filters[$key])) {
+            continue;
+        }
+        $value = $filters[$key];
+        $day = is_string($value) ? DateTimeImmutable::createFromFormat('!Y-m-d', $value, $tz) : false;
+        if (!$day || $day->format('Y-m-d') !== $value) {
+            $sql .= ' AND 1 = 0';
+            break;
+        }
+
+        if ($key === 'start_date') {
+            $sql .= ' AND tr.start_time >= :start';
+            $params[':start'] = $day->setTimezone($utc)->format('Y-m-d H:i:s');
+        } else {
+            $sql .= ' AND tr.start_time < :end';
+            $params[':end'] = $day->modify('+1 day')->setTimezone($utc)->format('Y-m-d H:i:s');
+        }
     }
-    if (!empty($filters['end_date'])) {
-        $sql .= " AND tr.start_time <= :end";
-        $params[':end'] = $filters['end_date'] . ' 23:59:59';
+
+    if (isset($filters['visible_ids'])) {
+        $placeholders = [];
+        foreach ($filters['visible_ids'] as $index => $id) {
+            $placeholder = ':visible_id_' . $index;
+            $placeholders[] = $placeholder;
+            $params[$placeholder] = $id;
+        }
+        $sql .= $placeholders ? ' AND tr.id IN (' . implode(', ', $placeholders) . ')' : ' AND 1 = 0';
     }
 
     if (isset($filters['limit']) && isset($filters['offset'])) {

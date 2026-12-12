@@ -48,63 +48,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
     }
 
     if ($action === 'export') {
-        $sql = 'SELECT
-                    tr.*,
-                    p.name AS project_name,
-                    cl.name AS client_name,
-                    wc.name AS category_name,
-                    j.name AS legacy_job_name
-                FROM time_records tr
-                LEFT JOIN projects p ON p.id = tr.project_id
-                LEFT JOIN clients cl ON cl.id = p.client_id
-                LEFT JOIN work_categories wc ON wc.id = tr.category_id
-                LEFT JOIN jobs j ON j.id = tr.job_id
-                WHERE tr.user_id = :user_id';
-
-        $params = [':user_id' => $user_id];
-
-        if (!empty($filters['project_name'])) {
-            $sql .= ' AND p.name LIKE :project_name';
-            $params[':project_name'] = '%' . $filters['project_name'] . '%';
-        }
-        if (!empty($filters['client_name'])) {
-            $sql .= ' AND cl.name LIKE :client_name';
-            $params[':client_name'] = '%' . $filters['client_name'] . '%';
-        }
-        if (!empty($filters['category_name'])) {
-            $sql .= ' AND wc.name LIKE :category_name';
-            $params[':category_name'] = '%' . $filters['category_name'] . '%';
-        }
-        if (!empty($filters['start_date'])) {
-            $sql .= ' AND tr.start_time >= :start_date';
-            $params[':start_date'] = $filters['start_date'] . ' 00:00:00';
-        }
-        if (!empty($filters['end_date'])) {
-            $sql .= ' AND tr.start_time <= :end_date';
-            $params[':end_date'] = $filters['end_date'] . ' 23:59:59';
-        }
-
         $exportScope = $_POST['export_scope'] ?? 'filtered';
         if ($exportScope === 'visible') {
             $visibleIdsRaw = trim($_POST['visible_ids'] ?? '');
-            $visibleIds = $visibleIdsRaw !== ''
-                ? array_values(array_filter(array_map('intval', explode(',', $visibleIdsRaw))))
-                : [];
-
-            if (!empty($visibleIds)) {
-                $placeholders = [];
-                foreach ($visibleIds as $index => $visibleId) {
-                    $placeholder = ':visible_id_' . $index;
-                    $placeholders[] = $placeholder;
-                    $params[$placeholder] = $visibleId;
-                }
-                $sql .= ' AND tr.id IN (' . implode(',', $placeholders) . ')';
-            } else {
-                $sql .= ' AND 1 = 0';
-            }
+            $filters['visible_ids'] = array_values(array_filter(array_map('intval', explode(',', $visibleIdsRaw))));
         }
 
-        $sql .= ' ORDER BY tr.start_time DESC';
+        [$sql, $params] = buildTimeRecordsQuery($filters);
         $stmt = $pdo->prepare($sql);
         $stmt->execute($params);
         $entries_csv = $stmt->fetchAll(PDO::FETCH_ASSOC);
