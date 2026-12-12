@@ -2,6 +2,50 @@
 require __DIR__ . '/../../core/middleware.php';
 require_login();
 
+function save_time_entry(PDO $pdo, array $params): bool {
+    $pdo->beginTransaction();
+    try {
+        // Timer starts and reopens must lock the same owner before checking for open rows.
+        $lock = $pdo->prepare('SELECT id FROM users WHERE id = ? FOR UPDATE');
+        $lock->execute([$params[':user_id']]);
+        if (!$lock->fetchColumn()) {
+            throw new RuntimeException('Timer owner no longer exists.');
+        }
+
+        if ($params[':end_time'] === null) {
+            $running = $pdo->prepare('
+                SELECT id FROM time_records
+                WHERE user_id = ? AND id <> ? AND duration IS NULL LIMIT 1
+            ');
+            $running->execute([$params[':user_id'], $params[':id']]);
+            if ($running->fetchColumn()) {
+                $pdo->rollBack();
+                return false;
+            }
+        }
+
+        $update = $pdo->prepare('
+            UPDATE time_records
+            SET project_id = :project_id,
+                category_id = :category_id,
+                job_id = NULL,
+                start_time = :start_time,
+                end_time = :end_time,
+                duration = :duration,
+                comment = :comment
+            WHERE id = :id AND user_id = :user_id
+        ');
+        $update->execute($params);
+        $pdo->commit();
+        return true;
+    } catch (Throwable $e) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        throw $e;
+    }
+}
+
 $user_id = user_id();
 $displayTz = user_timezone_object();
 $utcTz = new DateTimeZone('UTC');
@@ -98,18 +142,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $duration = $entry['duration'];
             }
 
-            $update = $pdo->prepare('
-                UPDATE time_records
-                SET project_id = :project_id,
-                    category_id = :category_id,
-                    job_id = NULL,
-                    start_time = :start_time,
-                    end_time = :end_time,
-                    duration = :duration,
-                    comment = :comment
-                WHERE id = :id AND user_id = :user_id
-            ');
-            $update->execute([
+            $saved = save_time_entry($pdo, [
                 ':project_id' => $project_id,
                 ':category_id' => $category_id,
                 ':start_time' => $startUtc,
@@ -119,9 +152,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 ':id' => $id,
                 ':user_id' => $user_id,
             ]);
-
-            header('Location: ' . add_query_arg($returnTo, 'updated', '1'));
-            exit;
+            if ($saved) {
+                header('Location: ' . add_query_arg($returnTo, 'updated', '1'));
+                exit;
+            }
+            $error = 'Stop your running timer before reopening this entry.';
         }
 
         $entry['project_id'] = $project_id;
