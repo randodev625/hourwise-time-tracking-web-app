@@ -95,6 +95,14 @@ def exercise(lab, mailbox, secret):
     lab.go('/logout')
     lab.go('/password/forgot')
     lab.submit('form:has(#forgot_email) button[type=submit]', email=new_address)
+    expired = mailbox.link(new_address, '/password/reset')
+    lab.sql("UPDATE password_reset_tokens SET expires_at=UTC_TIMESTAMP() - INTERVAL 1 MINUTE "
+            "WHERE user_id=(SELECT id FROM users WHERE email='revised@example.test')")
+    lab.go(expired)
+    assert 'expired' in lab.page.locator('.alert-danger').inner_text()
+    assert not lab.page.locator('#reset_password').count()
+    lab.go('/password/forgot')
+    lab.submit('form:has(#forgot_email) button[type=submit]', email=new_address)
     reset = mailbox.link(new_address, '/password/reset')
     lab.go(reset)
     password = 'Y7!z' + secrets.token_hex(16)
@@ -102,6 +110,7 @@ def exercise(lab, mailbox, secret):
                password=password, password_confirm=password)
     assert urlsplit(lab.page.url).path == '/login'
     lab.go(reset)
+    assert 'expired' in lab.page.locator('.alert-danger').inner_text()
     assert not lab.page.locator('#reset_password').count()
     lab.go('/login')
     lab.submit(login, email=new_address, password=password)
@@ -109,4 +118,4 @@ def exercise(lab, mailbox, secret):
     lab.submit('form:has(#two_factor_code) button[type=submit]', code=codes[0])
     assert urlsplit(lab.page.url).path == '/dashboard'
     assert int(lab.sql("SELECT JSON_LENGTH(recovery_codes_json) FROM user_two_factor")) == len(codes) - 1
-    print('PASS password reset, consumed link and two-factor recovery', flush=True)
+    print('PASS expired and used links, password reset and two-factor recovery', flush=True)
