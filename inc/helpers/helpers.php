@@ -20,17 +20,19 @@ function secrets_root_path(string $path = ''): string {
 function start_session(array $config): void {
     if (session_status() === PHP_SESSION_ACTIVE) return;
     session_name($config['app']['session_name'] ?? 'tt_sess');
+    $lifetime = (int)($config['app']['session_lifetime'] ?? 0);
     session_set_cookie_params([
-        'lifetime' => $config['app']['session_lifetime'] ?? 0,
+        'lifetime' => $lifetime,
         'path' => '/',
         'secure' => $config['app']['session_secure'] ?? false,
         'httponly' => true,
         'samesite' => 'Lax',
     ]);
     session_start();
-    if (empty($_SESSION['__regenerated'])) {
-        session_regenerate_id(true);
-        $_SESSION['__regenerated'] = time();
+    // Enforce the same lifetime on the server, even before PHP collects old sessions.
+    $issuedAt = $_SESSION['__regenerated'] ?? null;
+    if (!is_int($issuedAt) || ($lifetime > 0 && time() - $issuedAt >= $lifetime)) {
+        clear_auth_session();
     }
 }
 
@@ -674,7 +676,10 @@ function csrf_token(): string {
 }
 
 function csrf_check(): bool {
-    return isset($_POST['csrf']) && hash_equals($_SESSION['csrf'] ?? '', $_POST['csrf']);
+    $expected = $_SESSION['csrf'] ?? null;
+    $submitted = $_POST['csrf'] ?? null;
+    return is_string($expected) && $expected !== ''
+        && is_string($submitted) && hash_equals($expected, $submitted);
 }
 
 function rotate_csrf_token(): string {

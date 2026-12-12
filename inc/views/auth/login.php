@@ -39,7 +39,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
 
             if (two_factor_enabled($pdo, (int)$u['id'])) {
-                session_regenerate_id(true);
+                refresh_session_security();
                 $_SESSION['pending_2fa_user_id'] = (int)$u['id'];
                 $_SESSION['pending_2fa_started_at'] = time();
                 audit_log('login_2fa_required', ['user_id' => (int)$u['id']]);
