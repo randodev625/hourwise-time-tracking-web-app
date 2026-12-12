@@ -127,6 +127,25 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 - (new DateTimeImmutable($startUtc, $utcTz))->getTimestamp();
         }
 
+        if ($startUtc === $entry['start_time'] && $endUtc === $entry['end_time'] && ($endInput === '' || $endUtc !== null)) {
+            $duration = $entry['duration'];
+        }
+
+        if ($action === 'preview') {
+            header('Content-Type: application/json');
+            if ($startUtc === null || ($endInput !== '' && $endUtc === null)) {
+                $preview = 'Check the start and end times.';
+            } elseif ($duration === null) {
+                $preview = 'Running';
+            } elseif ($duration < 0) {
+                $preview = 'End time cannot be earlier than start time.';
+            } else {
+                $preview = fmt_dur($duration);
+            }
+            echo json_encode($preview);
+            exit;
+        }
+
         if (!$projectCheck->fetch()) {
             $error = 'Please select a valid project.';
         } elseif (!$categoryCheck->fetch()) {
@@ -138,10 +157,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         } elseif ($duration !== null && $duration < 0) {
             $error = 'End time cannot be earlier than start time.';
         } else {
-            if ($startUtc === $entry['start_time'] && $endUtc === $entry['end_time']) {
-                $duration = $entry['duration'];
-            }
-
             $saved = save_time_entry($pdo, [
                 ':project_id' => $project_id,
                 ':category_id' => $category_id,
@@ -223,6 +238,14 @@ render_layout_header();
             <label for="end_time" class="form-label">End time</label>
             <input type="datetime-local" step="1" id="end_time" name="end_time" class="form-control" value="<?= htmlspecialchars(formatLocalTime($entry['end_time'], 'Y-m-d\TH:i:s')) ?>">
             <div class="form-text">Leave blank if the timer is still running.</div>
+        </div>
+
+        <div class="col-12">
+            <label for="duration_preview">Duration</label>
+            <output id="duration_preview" for="start_time end_time"><?=
+                $entry['duration'] < 0 ? 'End time cannot be earlier than start time.'
+                    : ($entry['duration'] === null ? 'Running' : h(fmt_dur($entry['duration'])))
+            ?></output>
         </div>
 
         <div class="col-12">

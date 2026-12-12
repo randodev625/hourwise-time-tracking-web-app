@@ -101,10 +101,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
 
 $limit = 15;
 $offset = (int)($_GET['offset'] ?? 0);
-$filters['limit'] = $limit;
+$filters['limit'] = $limit + 1;
 $filters['offset'] = $offset;
 [$sql, $params] = buildTimeRecordsQuery($filters);
 $entries = executeQuery($sql, $params);
+$hasMore = count($entries) > $limit;
+if ($hasMore) {
+    array_pop($entries);
+}
 
 $returnQuery = http_build_query(array_filter([
     'project_name' => $filters['project_name'] ?? '',
@@ -126,6 +130,10 @@ render_layout_header();
     <div class="alert alert-success">Entry deleted successfully.</div>
 <?php endif; ?>
 
+<button type="button" class="btn btn-outline-secondary d-none mb-3" id="toggle_filters"
+    aria-controls="entries_filter_form" aria-expanded="false">
+    <?= $returnQuery === '' ? 'Filters' : 'Filters applied' ?>
+</button>
 <form method="get" class="mb-3" id="entries_filter_form">
     <div class="row g-2 align-items-end mb-2">
         <div class="col-md-2 position-relative">
@@ -172,7 +180,16 @@ render_layout_header();
     </div>
 </form>
 
-<form method="post" class="mb-3 d-flex gap-2 flex-wrap" id="export_form">
+<?php if (!$entries): ?>
+    <p role="status">
+        <?php if ($returnQuery !== ''): ?>
+            No entries match these filters. <a href="<?= h(route_url('entries')) ?>">Clear filters</a>
+        <?php else: ?>
+            No time entries yet. <a href="<?= h(route_url('track')) ?>">Track time</a>
+        <?php endif; ?>
+    </p>
+<?php endif; ?>
+<form method="post" class="mb-3 <?= $entries ? 'd-flex' : 'd-none' ?> gap-2 flex-wrap" id="export_form">
     <input type="hidden" name="csrf" value="<?= h(csrf_token()) ?>">
     <input type="hidden" name="project_name" id="export_project_name" value="<?= htmlspecialchars($filters['project_name']) ?>">
     <input type="hidden" name="client_name" id="export_client_name" value="<?= htmlspecialchars($filters['client_name']) ?>">
@@ -190,6 +207,7 @@ render_layout_header();
     </button>
 </form>
 
+<?php if ($entries): ?>
 <div class="table-responsive">
     <table id="entries_table" class="table table-bordered table-striped align-middle">
         <colgroup>
@@ -215,11 +233,11 @@ render_layout_header();
         <tbody id="entries_tbody">
             <?php foreach ($entries as $e): ?>
                 <tr data-entry-id="<?= (int)$e['id'] ?>">
-                    <td><?= htmlspecialchars(entry_project_label($e)) ?></td>
-                    <td><?= htmlspecialchars(entry_category_label($e)) ?></td>
-                    <td><?= htmlspecialchars(formatLocalTimeRecentEntries($e['start_time'])) ?></td>
-                    <td><?= $e['end_time'] ? htmlspecialchars(formatLocalTimeRecentEntries($e['end_time'])) : '—' ?></td>
-                    <td>
+                    <td><span class="entry-label d-lg-none" aria-hidden="true">Project</span> <?= htmlspecialchars(entry_project_label($e)) ?></td>
+                    <td><span class="entry-label d-lg-none" aria-hidden="true">Category</span> <?= htmlspecialchars(entry_category_label($e)) ?></td>
+                    <td><span class="entry-label d-lg-none" aria-hidden="true">Start time</span> <?= htmlspecialchars(formatLocalTimeRecentEntries($e['start_time'])) ?></td>
+                    <td><span class="entry-label d-lg-none" aria-hidden="true">End time</span> <?= $e['end_time'] ? htmlspecialchars(formatLocalTimeRecentEntries($e['end_time'])) : '—' ?></td>
+                    <td><span class="entry-label d-lg-none" aria-hidden="true">Duration</span>
                         <?php if ($e['duration'] === null): ?>
                             <?php $ts = (new DateTime($e['start_time'], new DateTimeZone('UTC')))->setTimezone($displayTz)->getTimestamp(); ?>
                             <span class="timer badge bg-primary" data-start-ts="<?= $ts ?>">0:00</span>
@@ -227,7 +245,7 @@ render_layout_header();
                             <?= fmt_dur($e['duration']) ?>
                         <?php endif; ?>
                     </td>
-                    <td class="comment-cell"><?= $e['comment'] !== null && $e['comment'] !== '' ? nl2br(htmlspecialchars($e['comment'])) : '<span class="text-muted">No comment</span>' ?></td>
+                    <td class="comment-cell"><span class="entry-label d-lg-none" aria-hidden="true">Comment</span> <?= $e['comment'] !== null && $e['comment'] !== '' ? nl2br(htmlspecialchars($e['comment'])) : '<span class="text-muted">No comment</span>' ?></td>
                     <td>
                         <a href="<?= h(route_url('entry_edit', ['id' => (int)$e['id'], 'return' => $returnTo])) ?>" class="btn btn-sm btn-outline-primary mb-1">Edit</a>
                         <form method="post" class="d-inline">
@@ -242,8 +260,12 @@ render_layout_header();
     </table>
 </div>
 
+<?php if ($hasMore): ?>
 <div class="d-grid">
-    <button id="load_more" class="btn btn-outline-primary btn-sm">Load More</button>
+    <p id="load_status" role="status" class="mb-1"></p>
+    <button id="load_more" data-offset="<?= $offset ?>" class="btn btn-outline-primary btn-sm">Load More</button>
 </div>
 
+<?php endif; ?>
+<?php endif; ?>
 <?php render_layout_footer(); ?>

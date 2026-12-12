@@ -1250,11 +1250,11 @@ function buildTimeRecordsQuery($filters = []) {
     }
 
     if (isset($filters['limit']) && isset($filters['offset'])) {
-        $sql .= " ORDER BY tr.start_time DESC LIMIT :limit OFFSET :offset";
+        $sql .= " ORDER BY tr.start_time DESC, tr.id DESC LIMIT :limit OFFSET :offset";
         $params[':limit'] = (int)$filters['limit'];
         $params[':offset'] = (int)$filters['offset'];
     } else {
-        $sql .= " ORDER BY tr.start_time DESC";
+        $sql .= " ORDER BY tr.start_time DESC, tr.id DESC";
     }
 
     return [$sql, $params];

@@ -385,6 +385,20 @@
  * Styles for entries table
  *
  * ------------------------------------------------------------------------*/
+#entries_filter_form, #entries_table, #load_more, [name="start_timer"],
+form:has(#duration_preview) {
+    --app-button-action-bg: #096bac;
+    --app-button-action-bg-hover: #085887;
+    --app-button-outline-action-text: #096bac;
+    --app-button-outline-action-bg-hover: #096bac;
+}
+
+:is(#toggle_filters, #load_more, [name="start_timer"], #entries_table a,
+    #entries_filter_form :is(input, button), form:has(#duration_preview) :is(input, button, select, textarea)):focus-visible {
+    outline: 2px solid var(--app-color-ink-900);
+    outline-offset: 2px;
+}
+
 /* Desktop/tablet */
 #entries_table {
     width: 100%;
@@ -429,31 +443,48 @@
     word-break: break-word;
 }
 
-/* Mobile */
-@media (max-width: 767.98px) {
-    #entries_table {
-        table-layout: auto;
-        min-width: 900px;
+@media (max-width: 991.98px) {
+    #entries_table, #entries_table tbody, #entries_table tr {
+        display: block;
     }
 
-    #entries_table th,
-    #entries_table td {
+    #entries_table colgroup {
+        display: none;
+    }
+
+    #entries_table thead {
+        position: absolute;
+        clip-path: inset(50%);
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+    }
+
+    #entries_table tr {
+        margin-bottom: 1rem;
+        border: 1px solid var(--bs-border-color);
+    }
+
+    #entries_table tbody tr td {
+        display: block;
+        border: 0;
         white-space: normal;
-        word-break: normal;
-        overflow-wrap: break-word;
+        overflow-wrap: anywhere;
+        text-align: left;
     }
 
-    #entries_table td:nth-child(3),
-    #entries_table td:nth-child(4),
-    #entries_table td:nth-child(5),
-    #entries_table th:nth-child(3),
-    #entries_table th:nth-child(4),
-    #entries_table th:nth-child(5),
-    #entries_table td:last-child,
-    #entries_table th:last-child {
-        white-space: nowrap;
+    #entries_table td .entry-label {
+        display: inline-block;
+        width: 6.5rem;
+        font-weight: 600;
+    }
+
+    #entries_table td a.btn {
+        display: block;
+        padding: .625rem;
     }
 }
+
 /**------------------------------------------------------------------------*
  *
  * Account / avatar styles

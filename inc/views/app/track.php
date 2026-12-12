@@ -153,7 +153,10 @@ render_layout_header();
 </div>
 
 <div class="card mb-4 p-3">
-    <h2 class="h5 mb-3">Start a New Timer</h2>
+    <h2 class="h5 mb-3"><?= $running ? 'Switch timers' : 'Start a New Timer' ?></h2>
+    <?php if ($running): ?>
+        <p id="switch_hint">Switching stops the current timer and starts the selected project and category immediately.</p>
+    <?php endif; ?>
     <form method="post" class="row g-2">
         <input type="hidden" name="csrf" value="<?= h(csrf_token()) ?>">
         <div class="col-md-6">
@@ -177,7 +180,8 @@ render_layout_header();
             </select>
         </div>
         <div class="col-md-2 d-flex align-items-end">
-            <button type="submit" name="start_timer" value="1" class="btn btn-primary w-100">Start</button>
+            <button type="submit" name="start_timer" value="1" class="btn btn-primary w-100"
+                <?= $running ? 'aria-describedby="switch_hint"' : '' ?>><?= $running ? 'Switch Timer' : 'Start' ?></button>
         </div>
     </form>
 </div>
