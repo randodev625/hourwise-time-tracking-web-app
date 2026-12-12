@@ -44,6 +44,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if ($project && $category) {
             try {
                 $pdo->beginTransaction();
+                // Lock a stable row even when the user has no open timer.
+                $lock = $pdo->prepare('SELECT id FROM users WHERE id = ? FOR UPDATE');
+                $lock->execute([$user_id]);
+                if (!$lock->fetchColumn()) {
+                    throw new RuntimeException('Timer owner no longer exists.');
+                }
+
                 $switchedAt = $pdo->query('SELECT NOW()')->fetchColumn();
                 $pdo->prepare('
                     UPDATE time_records
