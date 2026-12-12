@@ -39,6 +39,44 @@ function setup_user_count(PDO $pdo): int {
     return (int)$pdo->query('SELECT COUNT(*) FROM users')->fetchColumn();
 }
 
+function setup_migrations_ready(PDO $pdo): bool {
+    $files = glob(public_root_path('migrations/*.sql'));
+    if (!$files || !table_exists($pdo, 'schema_migrations')) {
+        return false;
+    }
+
+    $applied = $pdo->query('SELECT filename FROM schema_migrations')->fetchAll(PDO::FETCH_COLUMN);
+    return !array_diff(array_map('basename', $files), $applied);
+}
+
+// MySQL lacks ADD COLUMN IF NOT EXISTS. Earlier attempts can also leave
+// committed DDL without a corresponding migration record.
+function setup_migration_sql(PDO $pdo, string $filename, string $sql): string {
+    $columns = [
+        '2026-06-01_add_users_timezone.sql' => 'timezone',
+        '2026-06-02_add_email_verification.sql' => 'email_verified_at',
+        '2026-06-02_add_pending_email_verification.sql' => 'pending_email',
+    ];
+    if (!isset($columns[$filename])) {
+        return $sql;
+    }
+
+    $column = $columns[$filename];
+    $existing = $pdo->query('SHOW COLUMNS FROM users')->fetchAll(PDO::FETCH_COLUMN);
+    if (!in_array($column, $existing, true)) {
+        return str_replace('ADD COLUMN IF NOT EXISTS', 'ADD COLUMN', $sql);
+    }
+
+    // Skip only the leading ALTER, retaining the backfill and token table.
+    [, $remaining] = explode(';', $sql, 2);
+    if ($column === 'pending_email' && $pdo->query(
+        "SHOW INDEX FROM users WHERE Key_name = 'users_pending_email_idx'"
+    )->fetch()) {
+        return '';
+    }
+    return trim($remaining);
+}
+
 function setup_run_migrations(PDO $pdo, string $migrationsDir): array {
     $pdo->exec("
         CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -71,7 +109,10 @@ function setup_run_migrations(PDO $pdo, string $migrationsDir): array {
             continue;
         }
 
-        $pdo->exec($sql);
+        $sql = setup_migration_sql($pdo, $filename, $sql);
+        if ($sql !== '') {
+            $pdo->exec($sql);
+        }
         $markAppliedStmt->execute([$filename]);
         $applied[] = $filename;
     }
@@ -216,8 +257,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
 
         if ($action === 'create_admin') {
-            if (!table_exists($pdo, 'users')) {
-                $errors[] = 'Users table does not exist yet. Run migrations first.';
+            if (!$pdo || !setup_migrations_ready($pdo) || !table_exists($pdo, 'users')) {
+                $errors[] = 'Finish running migrations before creating the admin account.';
             } elseif (setup_user_count($pdo) > 0) {
                 $errors[] = 'Setup is locked because at least one user already exists.';
             } else {
@@ -280,14 +321,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 }
 
-$canCreateAdmin = $pdo && table_exists($pdo, 'users') && setup_user_count($pdo) === 0;
+$migrationsReady = $pdo && setup_migrations_ready($pdo);
+$canCreateAdmin = $migrationsReady && table_exists($pdo, 'users') && setup_user_count($pdo) === 0;
 $secretsReady = is_file(secrets_root_path('db_credentials.php'))
     && is_file(secrets_root_path('email_secret.php'))
     && is_file(secrets_root_path('app_secret.php'));
-$migrationsReady = false;
-if ($pdo && table_exists($pdo, 'schema_migrations')) {
-    $migrationsReady = (int)$pdo->query('SELECT COUNT(*) FROM schema_migrations')->fetchColumn() > 0;
-}
 ?>
 <?php render_layout_header('setup'); ?>
     <h1 class="mb-3">HourWise Setup</h1>
