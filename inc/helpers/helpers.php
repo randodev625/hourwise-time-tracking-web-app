@@ -590,7 +590,7 @@ function pdo_connection_options(array $overrides = []): array {
         ? Pdo\Mysql::ATTR_INIT_COMMAND
         : PDO::MYSQL_ATTR_INIT_COMMAND;
 
-    $options[$initCommandAttr] = "SET sql_mode='STRICT_ALL_TABLES'";
+    $options[$initCommandAttr] = "SET sql_mode='STRICT_ALL_TABLES', time_zone='+00:00'";
 
     foreach ($overrides as $key => $value) {
         $options[$key] = $value;
