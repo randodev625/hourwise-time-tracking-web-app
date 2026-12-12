@@ -1121,21 +1121,26 @@ function user_timezone_object(): DateTimeZone {
     return new DateTimeZone(user_timezone());
 }
 
-// Helper function to convert local datetime input to UTC format for database storage.
-// It returns null if the input is empty or invalid.
-function parse_local_datetime(?string $value, DateTimeZone $localTz, DateTimeZone $utcTz): ?string {
-    $value = trim((string)$value);
-    if ($value === '') {
+function parse_local_datetime(
+    string $value,
+    DateTimeZone $localTz,
+    DateTimeZone $utcTz,
+    ?string $originalUtc
+): ?string {
+    $format = strlen($value) === 16 ? 'Y-m-d\TH:i' : 'Y-m-d\TH:i:s';
+    $dt = DateTimeImmutable::createFromFormat('!' . $format, $value, $localTz);
+    if (!$dt || $dt->format($format) !== $value) {
         return null;
     }
 
-    $dt = DateTime::createFromFormat('Y-m-d\TH:i', $value, $localTz);
-    if (!$dt) {
-        return null;
+    // A local clock reading can represent two instants when daylight saving ends.
+    if ($originalUtc !== null) {
+        $original = new DateTimeImmutable($originalUtc, $utcTz);
+        if ($original->setTimezone($localTz)->format('Y-m-d H:i:s') === $dt->format('Y-m-d H:i:s')) {
+            return $originalUtc;
+        }
     }
-
-    $dt->setTimezone($utcTz);
-    return $dt->format('Y-m-d H:i:s');
+    return $dt->setTimezone($utcTz)->format('Y-m-d H:i:s');
 }
 
 function formatLocalTime($utc_time, $format = 'Y-m-d\TH:i') {

@@ -74,8 +74,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $categoryCheck = $pdo->prepare('SELECT id FROM work_categories WHERE id = ? AND user_id = ? LIMIT 1');
         $categoryCheck->execute([$category_id, $user_id]);
 
-        $startUtc = parse_local_datetime($startInput, $displayTz, $utcTz);
-        $endUtc = parse_local_datetime($endInput, $displayTz, $utcTz);
+        $startUtc = parse_local_datetime($startInput, $displayTz, $utcTz, $entry['start_time']);
+        $endUtc = parse_local_datetime($endInput, $displayTz, $utcTz, $entry['end_time']);
+
+        $duration = null;
+        if ($startUtc !== null && $endUtc !== null) {
+            $duration = (new DateTimeImmutable($endUtc, $utcTz))->getTimestamp()
+                - (new DateTimeImmutable($startUtc, $utcTz))->getTimestamp();
+        }
 
         if (!$projectCheck->fetch()) {
             $error = 'Please select a valid project.';
@@ -85,10 +91,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $error = 'Start time is required.';
         } elseif ($endInput !== '' && $endUtc === null) {
             $error = 'End time is invalid.';
-        } elseif ($endUtc !== null && strtotime($endUtc) < strtotime($startUtc)) {
+        } elseif ($duration !== null && $duration < 0) {
             $error = 'End time cannot be earlier than start time.';
         } else {
-            $duration = $endUtc !== null ? (strtotime($endUtc) - strtotime($startUtc)) : null;
+            if ($startUtc === $entry['start_time'] && $endUtc === $entry['end_time']) {
+                $duration = $entry['duration'];
+            }
 
             $update = $pdo->prepare('
                 UPDATE time_records
@@ -120,7 +128,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $entry['category_id'] = $category_id;
         $entry['start_time'] = $startUtc ?? $entry['start_time'];
         $entry['end_time'] = $endUtc;
-        $entry['duration'] = $endUtc !== null && $startUtc !== null ? (strtotime($endUtc) - strtotime($startUtc)) : null;
+        $entry['duration'] = $duration;
         $entry['comment'] = $comment;
     }
 }
@@ -173,12 +181,12 @@ render_layout_header();
 
         <div class="col-md-6">
             <label for="start_time" class="form-label">Start time</label>
-            <input type="datetime-local" id="start_time" name="start_time" class="form-control" value="<?= htmlspecialchars(formatLocalTime($entry['start_time'])) ?>" required>
+            <input type="datetime-local" step="1" id="start_time" name="start_time" class="form-control" value="<?= htmlspecialchars(formatLocalTime($entry['start_time'], 'Y-m-d\TH:i:s')) ?>" required>
         </div>
 
         <div class="col-md-6">
             <label for="end_time" class="form-label">End time</label>
-            <input type="datetime-local" id="end_time" name="end_time" class="form-control" value="<?= htmlspecialchars(formatLocalTime($entry['end_time'])) ?>">
+            <input type="datetime-local" step="1" id="end_time" name="end_time" class="form-control" value="<?= htmlspecialchars(formatLocalTime($entry['end_time'], 'Y-m-d\TH:i:s')) ?>">
             <div class="form-text">Leave blank if the timer is still running.</div>
         </div>
 
