@@ -14,3 +14,10 @@ through the mysql client for fixture creation and the database clock check.
 From the repository root run `HOURWISE_DISPOSABLE=1 python3 tests/functional/run.py`.
 The runner creates two synthetic accounts. Each test starts signed in as the
 New York account with an empty time log. A failed assertion exits nonzero.
+
+The upgrade case also needs PHP CLI, mysqldump and a free loopback port 18081.
+It creates hw_legacy and hw_restored on the disposable MySQL server. It copies
+the app into a temporary directory, enables the documented setup override only
+there, then runs browser setup over a populated copy of the initial schema.
+The backup stays in memory. A restore into a separate empty database must match
+the legacy accounts, ownership, labels, timestamps, durations and totals.
