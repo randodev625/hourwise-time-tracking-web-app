@@ -2,6 +2,22 @@
 require __DIR__ . '/../../core/middleware.php';
 require_login();
 
+function entry_duration_text(?int $seconds): string {
+    if ($seconds === null) return 'Running';
+    if ($seconds < 0) return 'End time cannot be earlier than start time.';
+
+    $hours = intdiv($seconds, 3600);
+    $minutes = intdiv($seconds % 3600, 60);
+    $seconds %= 60;
+    $parts = [];
+    if ($hours) {
+        $parts[] = $hours . ($hours === 1 ? ' hour' : ' hours');
+    }
+    $parts[] = $minutes . ($minutes === 1 ? ' minute' : ' minutes');
+    $parts[] = $seconds . ($seconds === 1 ? ' second' : ' seconds');
+    return implode(' ', $parts);
+}
+
 function save_time_entry(PDO $pdo, array $params): bool {
     $pdo->beginTransaction();
     try {
@@ -135,12 +151,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             header('Content-Type: application/json');
             if ($startUtc === null || ($endInput !== '' && $endUtc === null)) {
                 $preview = 'Check the start and end times.';
-            } elseif ($duration === null) {
-                $preview = 'Running';
-            } elseif ($duration < 0) {
-                $preview = 'End time cannot be earlier than start time.';
             } else {
-                $preview = fmt_dur($duration);
+                $preview = entry_duration_text($duration);
             }
             echo json_encode($preview);
             exit;
@@ -229,27 +241,26 @@ render_layout_header();
             </select>
         </div>
 
-        <div class="col-md-6">
+        <div class="col-lg-4">
             <label for="start_time" class="form-label">Start time</label>
             <input type="datetime-local" step="1" id="start_time" name="start_time" class="form-control" value="<?= htmlspecialchars(formatLocalTime($entry['start_time'], 'Y-m-d\TH:i:s')) ?>" required>
         </div>
 
-        <div class="col-md-6">
+        <div class="col-lg-4">
             <label for="end_time" class="form-label">End time</label>
             <input type="datetime-local" step="1" id="end_time" name="end_time" class="form-control" value="<?= htmlspecialchars(formatLocalTime($entry['end_time'], 'Y-m-d\TH:i:s')) ?>">
             <div class="form-text">Leave blank if the timer is still running.</div>
         </div>
 
-        <div class="col-12">
-            <label for="duration_preview">Duration</label>
-            <output id="duration_preview" for="start_time end_time"><?=
-                $entry['duration'] < 0 ? 'End time cannot be earlier than start time.'
-                    : ($entry['duration'] === null ? 'Running' : h(fmt_dur($entry['duration'])))
-            ?></output>
+        <div class="col-lg-4">
+            <label class="form-label fw-semibold" for="duration_preview">
+                <i class="fa-regular fa-clock me-1" aria-hidden="true"></i>Duration
+            </label>
+            <output class="form-control-plaintext" id="duration_preview" for="start_time end_time"><?= h(entry_duration_text($entry['duration'])) ?></output>
         </div>
 
         <div class="col-12">
-            <label for="comment" class="form-label">Comment</label>
+            <label for="comment" class="visually-hidden">Comment</label>
             <textarea id="comment" name="comment" rows="5" class="form-control" <?= $stopped ? 'autofocus' : '' ?>><?= htmlspecialchars($entry['comment'] ?? '') ?></textarea>
         </div>
 

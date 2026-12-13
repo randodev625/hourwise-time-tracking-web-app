@@ -385,7 +385,22 @@
  * Styles for entries table
  *
  * ------------------------------------------------------------------------*/
-#entries_filter_form, #entries_table, #load_more, [name="start_timer"],
+.entries-no-match {
+    background: #f6f6f8;
+    color: var(--app-color-ink-900);
+}
+
+.entries-no-match [aria-hidden] {
+    color: #c9c9cc;
+}
+
+.entries-no-match .btn {
+    width: min(100%, 15rem);
+    padding-block: .875rem;
+    border-radius: 1rem;
+}
+
+.entries-no-match, #entries_filter_form, #entries_table, #load_more, [name="start_timer"],
 form:has(#duration_preview) {
     --app-button-action-bg: #096bac;
     --app-button-action-bg-hover: #085887;
@@ -393,7 +408,7 @@ form:has(#duration_preview) {
     --app-button-outline-action-bg-hover: #096bac;
 }
 
-:is(#toggle_filters, #load_more, [name="start_timer"], #entries_table a,
+:is(.entries-no-match a, #toggle_filters, #load_more, [name="start_timer"], #entries_table a,
     #entries_filter_form :is(input, button), form:has(#duration_preview) :is(input, button, select, textarea)):focus-visible {
     outline: 2px solid var(--app-color-ink-900);
     outline-offset: 2px;

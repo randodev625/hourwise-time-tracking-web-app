@@ -181,13 +181,15 @@ render_layout_header();
 </form>
 
 <?php if (!$entries): ?>
-    <p role="status">
-        <?php if ($returnQuery !== ''): ?>
-            No entries match these filters. <a href="<?= h(route_url('entries')) ?>">Clear filters</a>
-        <?php else: ?>
-            No time entries yet. <a href="<?= h(route_url('track')) ?>">Track time</a>
-        <?php endif; ?>
-    </p>
+    <?php if ($returnQuery !== ''): ?>
+        <div class="entries-no-match rounded-3 text-center px-3 pt-5 pb-4">
+            <p class="mb-3" role="status">No entries match these filters.</p>
+            <span class="d-block display-4 mb-3" aria-hidden="true">:(</span>
+            <a class="btn btn-primary" href="<?= h(route_url('entries')) ?>">Clear Filters</a>
+        </div>
+    <?php else: ?>
+        <p role="status">No time entries yet. <a href="<?= h(route_url('track')) ?>">Track time</a></p>
+    <?php endif; ?>
 <?php endif; ?>
 <form method="post" class="mb-3 <?= $entries ? 'd-flex' : 'd-none' ?> gap-2 flex-wrap" id="export_form">
     <input type="hidden" name="csrf" value="<?= h(csrf_token()) ?>">
