@@ -42,17 +42,36 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $category = $categoryStmt->fetch(PDO::FETCH_ASSOC);
 
         if ($project && $category) {
-            $pdo->prepare('
-                UPDATE time_records
-                SET duration = TIMESTAMPDIFF(SECOND, start_time, NOW()),
-                    end_time = NOW()
-                WHERE user_id = ? AND duration IS NULL
-            ')->execute([$user_id]);
+            try {
+                $pdo->beginTransaction();
+                // Lock a stable row even when the user has no open timer.
+                $lock = $pdo->prepare('SELECT id FROM users WHERE id = ? FOR UPDATE');
+                $lock->execute([$user_id]);
+                if (!$lock->fetchColumn()) {
+                    throw new RuntimeException('Timer owner no longer exists.');
+                }
 
-            $pdo->prepare('
-                INSERT INTO time_records (user_id, job_id, project_id, category_id, start_time)
-                VALUES (?, NULL, ?, ?, NOW())
-            ')->execute([$user_id, $project_id, $category_id]);
+                $switchedAt = $pdo->query('SELECT NOW()')->fetchColumn();
+                $pdo->prepare('
+                    UPDATE time_records
+                    SET duration = TIMESTAMPDIFF(SECOND, start_time, ?), end_time = ?
+                    WHERE user_id = ? AND duration IS NULL
+                ')->execute([$switchedAt, $switchedAt, $user_id]);
+
+                $pdo->prepare('
+                    INSERT INTO time_records (user_id, job_id, project_id, category_id, start_time)
+                    VALUES (?, NULL, ?, ?, ?)
+                ')->execute([$user_id, $project_id, $category_id, $switchedAt]);
+                $pdo->commit();
+            } catch (Throwable $e) {
+                if ($pdo->inTransaction()) {
+                    $pdo->rollBack();
+                }
+                log_exception($e, 'Timer start failed.');
+                $_SESSION['timer_error'] = 'Could not start the timer. Check your running timers and try again.';
+            }
+        } else {
+            $_SESSION['timer_error'] = 'Select a valid project and category.';
         }
 
         redirect_to_route('track');
@@ -99,6 +118,11 @@ render_layout_header();
 
 <h1 class="mb-4">Track Time</h1>
 
+<?php if (isset($_SESSION['timer_error'])): ?>
+    <div class="alert alert-danger" role="alert"><?= h($_SESSION['timer_error']) ?></div>
+    <?php unset($_SESSION['timer_error']); ?>
+<?php endif; ?>
+
 <div class="card mb-4 p-3">
     <h2 class="h5 mb-3">Running Timers</h2>
     <?php if (!empty($running)): ?>
@@ -129,7 +153,10 @@ render_layout_header();
 </div>
 
 <div class="card mb-4 p-3">
-    <h2 class="h5 mb-3">Start a New Timer</h2>
+    <h2 class="h5 mb-3"><?= $running ? 'Switch timers' : 'Start a New Timer' ?></h2>
+    <?php if ($running): ?>
+        <p id="switch_hint">Switching stops the current timer and starts the selected project and category immediately.</p>
+    <?php endif; ?>
     <form method="post" class="row g-2">
         <input type="hidden" name="csrf" value="<?= h(csrf_token()) ?>">
         <div class="col-md-6">
@@ -153,7 +180,8 @@ render_layout_header();
             </select>
         </div>
         <div class="col-md-2 d-flex align-items-end">
-            <button type="submit" name="start_timer" value="1" class="btn btn-primary w-100">Start</button>
+            <button type="submit" name="start_timer" value="1" class="btn btn-primary w-100"
+                <?= $running ? 'aria-describedby="switch_hint"' : '' ?>><?= $running ? 'Switch Timer' : 'Start' ?></button>
         </div>
     </form>
 </div>

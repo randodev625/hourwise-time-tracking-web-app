@@ -36,6 +36,33 @@ document.addEventListener('DOMContentLoaded', () => {
 
     attachTimersIn();
 
+    const preview = document.getElementById('duration_preview');
+    if (preview) {
+        const form = preview.form;
+        let timer;
+        let request;
+        function updateDuration() {
+            clearTimeout(timer);
+            request?.abort();
+            preview.textContent = 'Calculating...';
+            timer = setTimeout(async () => {
+                request = new AbortController();
+                const body = new FormData(form);
+                body.set('action', 'preview');
+                body.delete('comment');
+                try {
+                    const response = await fetch(location.href, {method: 'POST', body, signal: request.signal});
+                    if (!response.ok) throw new Error('Preview unavailable');
+                    preview.textContent = await response.json();
+                } catch (error) {
+                    if (error.name !== 'AbortError') preview.textContent = 'Preview unavailable';
+                }
+            }, 250);
+        }
+        form.elements.start_time.addEventListener('input', updateDuration);
+        form.elements.end_time.addEventListener('input', updateDuration);
+    }
+
     // -----------------------------
     // Entries page helpers
     // -----------------------------
@@ -47,7 +74,21 @@ document.addEventListener('DOMContentLoaded', () => {
     const endInput = document.getElementById('end_date');
     const loadMoreBtn = document.getElementById('load_more');
     const entriesTbody = document.getElementById('entries_tbody');
-    const entriesTable = document.getElementById('entries_table');
+    const toggleFilters = document.getElementById('toggle_filters');
+    if (toggleFilters && entriesFilterForm) {
+        const mobile = window.matchMedia('(max-width: 767.98px)');
+        function showFilters(expanded) {
+            entriesFilterForm.hidden = !expanded;
+            toggleFilters.setAttribute('aria-expanded', String(expanded));
+        }
+        function updateLayout() {
+            toggleFilters.classList.toggle('d-none', !mobile.matches);
+            showFilters(!mobile.matches);
+        }
+        toggleFilters.addEventListener('click', () => showFilters(entriesFilterForm.hidden));
+        mobile.addEventListener('change', updateLayout);
+        updateLayout();
+    }
 
     function submitEntriesFilterForm() {
         if (!entriesFilterForm) return;
@@ -256,38 +297,28 @@ document.addEventListener('DOMContentLoaded', () => {
     // -----------------------------
     // Load more entries
     // -----------------------------
-    let offset = entriesTbody ? entriesTbody.querySelectorAll('tr').length : 0;
-
     loadMoreBtn?.addEventListener('click', async () => {
-        const projectName = encodeURIComponent(projectInput?.value.trim() || '');
-        const clientName = encodeURIComponent(clientInput?.value.trim() || '');
-        const categoryName = encodeURIComponent(categoryInput?.value.trim() || '');
-        const startDate = encodeURIComponent(startInput?.value || '');
-        const endDate = encodeURIComponent(endInput?.value || '');
-
+        const status = document.getElementById('load_status');
+        const query = new URLSearchParams(location.search);
+        const count = entriesTbody.rows.length;
+        query.set('offset', Number(loadMoreBtn.dataset.offset) + count);
+        loadMoreBtn.disabled = true;
+        status.textContent = 'Loading entries...';
         try {
-            const res = await fetch(
-                `/api/entries?offset=${offset}&project_name=${projectName}&client_name=${clientName}&category_name=${categoryName}&start_date=${startDate}&end_date=${endDate}`
-            );
+            const res = await fetch('/api/entries?' + query);
+            if (!res.ok || !res.headers.has('X-Has-More')) throw new Error('Missing entries');
 
-            if (!res.ok) {
-                throw new Error(`HTTP ${res.status}`);
-            }
-
-            const html = await res.text();
-
-            if (!entriesTbody) return;
-
-            if (!html.trim()) {
-                loadMoreBtn.style.display = 'none';
-                return;
-            }
-
-            entriesTbody.insertAdjacentHTML('beforeend', html);
-            offset += 25;
+            entriesTbody.insertAdjacentHTML('beforeend', await res.text());
             attachTimersIn(entriesTbody);
-        } catch (err) {
-            console.error(err);
+            loadMoreBtn.disabled = false;
+            const added = entriesTbody.rows.length - count;
+            loadMoreBtn.hidden = res.headers.get('X-Has-More') !== '1';
+            status.textContent = added ? added + (added === 1 ? ' more entry loaded.' : ' more entries loaded.') : 'All entries loaded.';
+            entriesTbody.rows[count]?.querySelector('a')?.focus();
+        } catch {
+            status.textContent = 'Could not load entries. Try again.';
+            loadMoreBtn.disabled = false;
+            loadMoreBtn.focus();
         }
     });
 
@@ -307,18 +338,6 @@ document.addEventListener('DOMContentLoaded', () => {
     });
 
     exportForm?.addEventListener('submit', () => {
-        const exportProject = document.getElementById('export_project_name');
-        const exportClient = document.getElementById('export_client_name');
-        const exportCategory = document.getElementById('export_category_name');
-        const exportStart = document.getElementById('export_start_date');
-        const exportEnd = document.getElementById('export_end_date');
-
-        if (exportProject) exportProject.value = projectInput?.value || '';
-        if (exportClient) exportClient.value = clientInput?.value || '';
-        if (exportCategory) exportCategory.value = categoryInput?.value || '';
-        if (exportStart) exportStart.value = startInput?.value || '';
-        if (exportEnd) exportEnd.value = endInput?.value || '';
-
         if (exportScopeInput?.value === 'visible') {
             const visibleIds = Array.from(
                 document.querySelectorAll('#entries_tbody tr[data-entry-id]')

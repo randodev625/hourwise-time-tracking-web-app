@@ -8,7 +8,7 @@ $limit  = 15;
 $filters = [
     'user_id' => user_id(),
     'offset' => (int)($_GET['offset'] ?? 0),
-    'limit' => $limit,
+    'limit' => $limit + 1,
     'project_name' => trim($_GET['project_name'] ?? ''),
     'client_name' => trim($_GET['client_name'] ?? ''),
     'category_name' => trim($_GET['category_name'] ?? ''),
@@ -18,6 +18,11 @@ $filters = [
 
 [$sql, $params] = buildTimeRecordsQuery($filters);
 $entries = executeQuery($sql, $params);
+$hasMore = count($entries) > $limit;
+if ($hasMore) {
+    array_pop($entries);
+}
+header('X-Has-More: ' . (int)$hasMore);
 
 $returnQuery = http_build_query(array_filter([
     'project_name' => $filters['project_name'] ?? '',
@@ -31,11 +36,11 @@ $returnTo = route_url('entries') . ($returnQuery !== '' ? '?' . $returnQuery : '
 foreach ($entries as $e):
 ?>
 <tr data-entry-id="<?= (int)$e['id'] ?>">
-    <td><?= htmlspecialchars(entry_project_label($e)) ?></td>
-    <td><?= htmlspecialchars(entry_category_label($e)) ?></td>
-    <td><?= htmlspecialchars(formatLocalTimeRecentEntries($e['start_time'])) ?></td>
-    <td><?= $e['end_time'] ? htmlspecialchars(formatLocalTimeRecentEntries($e['end_time'])) : '—' ?></td>
-    <td>
+    <td><span class="entry-label d-lg-none" aria-hidden="true">Project</span> <?= htmlspecialchars(entry_project_label($e)) ?></td>
+    <td><span class="entry-label d-lg-none" aria-hidden="true">Category</span> <?= htmlspecialchars(entry_category_label($e)) ?></td>
+    <td><span class="entry-label d-lg-none" aria-hidden="true">Start time</span> <?= htmlspecialchars(formatLocalTimeRecentEntries($e['start_time'])) ?></td>
+    <td><span class="entry-label d-lg-none" aria-hidden="true">End time</span> <?= $e['end_time'] ? htmlspecialchars(formatLocalTimeRecentEntries($e['end_time'])) : '—' ?></td>
+    <td><span class="entry-label d-lg-none" aria-hidden="true">Duration</span>
         <?php if ($e['duration'] === null): ?>
             <?php $ts = (new DateTime($e['start_time'], new DateTimeZone('UTC')))->setTimezone($displayTz)->getTimestamp(); ?>
             <span class="timer badge bg-primary" data-start-ts="<?= $ts ?>">0:00</span>
@@ -43,7 +48,7 @@ foreach ($entries as $e):
             <?= fmt_dur($e['duration']) ?>
         <?php endif; ?>
     </td>
-    <td><?= $e['comment'] !== null && $e['comment'] !== '' ? nl2br(htmlspecialchars($e['comment'])) : '<span class="text-muted">No comment</span>' ?></td>
+    <td><span class="entry-label d-lg-none" aria-hidden="true">Comment</span> <?= $e['comment'] !== null && $e['comment'] !== '' ? nl2br(htmlspecialchars($e['comment'])) : '<span class="text-muted">No comment</span>' ?></td>
     <td>
         <a href="<?= h(route_url('entry_edit', ['id' => (int)$e['id'], 'return' => $returnTo])) ?>" class="btn btn-sm btn-outline-primary mb-1">Edit</a>
         <form method="post" class="d-inline" action="<?= h(route_url('entries')) ?><?= $returnQuery !== '' ? '?' . htmlspecialchars($returnQuery) : '' ?>">

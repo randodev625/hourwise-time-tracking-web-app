@@ -48,63 +48,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
     }
 
     if ($action === 'export') {
-        $sql = 'SELECT
-                    tr.*,
-                    p.name AS project_name,
-                    cl.name AS client_name,
-                    wc.name AS category_name,
-                    j.name AS legacy_job_name
-                FROM time_records tr
-                LEFT JOIN projects p ON p.id = tr.project_id
-                LEFT JOIN clients cl ON cl.id = p.client_id
-                LEFT JOIN work_categories wc ON wc.id = tr.category_id
-                LEFT JOIN jobs j ON j.id = tr.job_id
-                WHERE tr.user_id = :user_id';
-
-        $params = [':user_id' => $user_id];
-
-        if (!empty($filters['project_name'])) {
-            $sql .= ' AND p.name LIKE :project_name';
-            $params[':project_name'] = '%' . $filters['project_name'] . '%';
-        }
-        if (!empty($filters['client_name'])) {
-            $sql .= ' AND cl.name LIKE :client_name';
-            $params[':client_name'] = '%' . $filters['client_name'] . '%';
-        }
-        if (!empty($filters['category_name'])) {
-            $sql .= ' AND wc.name LIKE :category_name';
-            $params[':category_name'] = '%' . $filters['category_name'] . '%';
-        }
-        if (!empty($filters['start_date'])) {
-            $sql .= ' AND tr.start_time >= :start_date';
-            $params[':start_date'] = $filters['start_date'] . ' 00:00:00';
-        }
-        if (!empty($filters['end_date'])) {
-            $sql .= ' AND tr.start_time <= :end_date';
-            $params[':end_date'] = $filters['end_date'] . ' 23:59:59';
-        }
-
         $exportScope = $_POST['export_scope'] ?? 'filtered';
         if ($exportScope === 'visible') {
             $visibleIdsRaw = trim($_POST['visible_ids'] ?? '');
-            $visibleIds = $visibleIdsRaw !== ''
-                ? array_values(array_filter(array_map('intval', explode(',', $visibleIdsRaw))))
-                : [];
-
-            if (!empty($visibleIds)) {
-                $placeholders = [];
-                foreach ($visibleIds as $index => $visibleId) {
-                    $placeholder = ':visible_id_' . $index;
-                    $placeholders[] = $placeholder;
-                    $params[$placeholder] = $visibleId;
-                }
-                $sql .= ' AND tr.id IN (' . implode(',', $placeholders) . ')';
-            } else {
-                $sql .= ' AND 1 = 0';
-            }
+            $filters['visible_ids'] = array_values(array_filter(array_map('intval', explode(',', $visibleIdsRaw))));
         }
 
-        $sql .= ' ORDER BY tr.start_time DESC';
+        [$sql, $params] = buildTimeRecordsQuery($filters);
         $stmt = $pdo->prepare($sql);
         $stmt->execute($params);
         $entries_csv = $stmt->fetchAll(PDO::FETCH_ASSOC);
@@ -151,10 +101,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
 
 $limit = 15;
 $offset = (int)($_GET['offset'] ?? 0);
-$filters['limit'] = $limit;
+$filters['limit'] = $limit + 1;
 $filters['offset'] = $offset;
 [$sql, $params] = buildTimeRecordsQuery($filters);
 $entries = executeQuery($sql, $params);
+$hasMore = count($entries) > $limit;
+if ($hasMore) {
+    array_pop($entries);
+}
 
 $returnQuery = http_build_query(array_filter([
     'project_name' => $filters['project_name'] ?? '',
@@ -176,6 +130,10 @@ render_layout_header();
     <div class="alert alert-success">Entry deleted successfully.</div>
 <?php endif; ?>
 
+<button type="button" class="btn btn-outline-secondary d-none mb-3" id="toggle_filters"
+    aria-controls="entries_filter_form" aria-expanded="false">
+    <?= $returnQuery === '' ? 'Filters' : 'Filters applied' ?>
+</button>
 <form method="get" class="mb-3" id="entries_filter_form">
     <div class="row g-2 align-items-end mb-2">
         <div class="col-md-2 position-relative">
@@ -222,7 +180,18 @@ render_layout_header();
     </div>
 </form>
 
-<form method="post" class="mb-3 d-flex gap-2 flex-wrap" id="export_form">
+<?php if (!$entries): ?>
+    <?php if ($returnQuery !== ''): ?>
+        <div class="entries-no-match rounded-3 text-center px-3 pt-5 pb-4">
+            <p class="mb-3" role="status">No entries match these filters.</p>
+            <span class="d-block display-4 mb-3" aria-hidden="true">:(</span>
+            <a class="btn btn-primary" href="<?= h(route_url('entries')) ?>">Clear Filters</a>
+        </div>
+    <?php else: ?>
+        <p role="status">No time entries yet. <a href="<?= h(route_url('track')) ?>">Track time</a></p>
+    <?php endif; ?>
+<?php endif; ?>
+<form method="post" class="mb-3 <?= $entries ? 'd-flex' : 'd-none' ?> gap-2 flex-wrap" id="export_form">
     <input type="hidden" name="csrf" value="<?= h(csrf_token()) ?>">
     <input type="hidden" name="project_name" id="export_project_name" value="<?= htmlspecialchars($filters['project_name']) ?>">
     <input type="hidden" name="client_name" id="export_client_name" value="<?= htmlspecialchars($filters['client_name']) ?>">
@@ -240,6 +209,7 @@ render_layout_header();
     </button>
 </form>
 
+<?php if ($entries): ?>
 <div class="table-responsive">
     <table id="entries_table" class="table table-bordered table-striped align-middle">
         <colgroup>
@@ -265,11 +235,11 @@ render_layout_header();
         <tbody id="entries_tbody">
             <?php foreach ($entries as $e): ?>
                 <tr data-entry-id="<?= (int)$e['id'] ?>">
-                    <td><?= htmlspecialchars(entry_project_label($e)) ?></td>
-                    <td><?= htmlspecialchars(entry_category_label($e)) ?></td>
-                    <td><?= htmlspecialchars(formatLocalTimeRecentEntries($e['start_time'])) ?></td>
-                    <td><?= $e['end_time'] ? htmlspecialchars(formatLocalTimeRecentEntries($e['end_time'])) : '—' ?></td>
-                    <td>
+                    <td><span class="entry-label d-lg-none" aria-hidden="true">Project</span> <?= htmlspecialchars(entry_project_label($e)) ?></td>
+                    <td><span class="entry-label d-lg-none" aria-hidden="true">Category</span> <?= htmlspecialchars(entry_category_label($e)) ?></td>
+                    <td><span class="entry-label d-lg-none" aria-hidden="true">Start time</span> <?= htmlspecialchars(formatLocalTimeRecentEntries($e['start_time'])) ?></td>
+                    <td><span class="entry-label d-lg-none" aria-hidden="true">End time</span> <?= $e['end_time'] ? htmlspecialchars(formatLocalTimeRecentEntries($e['end_time'])) : '—' ?></td>
+                    <td><span class="entry-label d-lg-none" aria-hidden="true">Duration</span>
                         <?php if ($e['duration'] === null): ?>
                             <?php $ts = (new DateTime($e['start_time'], new DateTimeZone('UTC')))->setTimezone($displayTz)->getTimestamp(); ?>
                             <span class="timer badge bg-primary" data-start-ts="<?= $ts ?>">0:00</span>
@@ -277,7 +247,7 @@ render_layout_header();
                             <?= fmt_dur($e['duration']) ?>
                         <?php endif; ?>
                     </td>
-                    <td class="comment-cell"><?= $e['comment'] !== null && $e['comment'] !== '' ? nl2br(htmlspecialchars($e['comment'])) : '<span class="text-muted">No comment</span>' ?></td>
+                    <td class="comment-cell"><span class="entry-label d-lg-none" aria-hidden="true">Comment</span> <?= $e['comment'] !== null && $e['comment'] !== '' ? nl2br(htmlspecialchars($e['comment'])) : '<span class="text-muted">No comment</span>' ?></td>
                     <td>
                         <a href="<?= h(route_url('entry_edit', ['id' => (int)$e['id'], 'return' => $returnTo])) ?>" class="btn btn-sm btn-outline-primary mb-1">Edit</a>
                         <form method="post" class="d-inline">
@@ -292,8 +262,12 @@ render_layout_header();
     </table>
 </div>
 
+<?php if ($hasMore): ?>
 <div class="d-grid">
-    <button id="load_more" class="btn btn-outline-primary btn-sm">Load More</button>
+    <p id="load_status" role="status" class="mb-1"></p>
+    <button id="load_more" data-offset="<?= $offset ?>" class="btn btn-outline-primary btn-sm">Load More</button>
 </div>
 
+<?php endif; ?>
+<?php endif; ?>
 <?php render_layout_footer(); ?>

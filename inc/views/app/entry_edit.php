@@ -2,6 +2,66 @@
 require __DIR__ . '/../../core/middleware.php';
 require_login();
 
+function entry_duration_text(?int $seconds): string {
+    if ($seconds === null) return 'Running';
+    if ($seconds < 0) return 'End time cannot be earlier than start time.';
+
+    $hours = intdiv($seconds, 3600);
+    $minutes = intdiv($seconds % 3600, 60);
+    $seconds %= 60;
+    $parts = [];
+    if ($hours) {
+        $parts[] = $hours . ($hours === 1 ? ' hour' : ' hours');
+    }
+    $parts[] = $minutes . ($minutes === 1 ? ' minute' : ' minutes');
+    $parts[] = $seconds . ($seconds === 1 ? ' second' : ' seconds');
+    return implode(' ', $parts);
+}
+
+function save_time_entry(PDO $pdo, array $params): bool {
+    $pdo->beginTransaction();
+    try {
+        // Timer starts and reopens must lock the same owner before checking for open rows.
+        $lock = $pdo->prepare('SELECT id FROM users WHERE id = ? FOR UPDATE');
+        $lock->execute([$params[':user_id']]);
+        if (!$lock->fetchColumn()) {
+            throw new RuntimeException('Timer owner no longer exists.');
+        }
+
+        if ($params[':end_time'] === null) {
+            $running = $pdo->prepare('
+                SELECT id FROM time_records
+                WHERE user_id = ? AND id <> ? AND duration IS NULL LIMIT 1
+            ');
+            $running->execute([$params[':user_id'], $params[':id']]);
+            if ($running->fetchColumn()) {
+                $pdo->rollBack();
+                return false;
+            }
+        }
+
+        $update = $pdo->prepare('
+            UPDATE time_records
+            SET project_id = :project_id,
+                category_id = :category_id,
+                job_id = NULL,
+                start_time = :start_time,
+                end_time = :end_time,
+                duration = :duration,
+                comment = :comment
+            WHERE id = :id AND user_id = :user_id
+        ');
+        $update->execute($params);
+        $pdo->commit();
+        return true;
+    } catch (Throwable $e) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        throw $e;
+    }
+}
+
 $user_id = user_id();
 $displayTz = user_timezone_object();
 $utcTz = new DateTimeZone('UTC');
@@ -74,8 +134,29 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $categoryCheck = $pdo->prepare('SELECT id FROM work_categories WHERE id = ? AND user_id = ? LIMIT 1');
         $categoryCheck->execute([$category_id, $user_id]);
 
-        $startUtc = parse_local_datetime($startInput, $displayTz, $utcTz);
-        $endUtc = parse_local_datetime($endInput, $displayTz, $utcTz);
+        $startUtc = parse_local_datetime($startInput, $displayTz, $utcTz, $entry['start_time']);
+        $endUtc = parse_local_datetime($endInput, $displayTz, $utcTz, $entry['end_time']);
+
+        $duration = null;
+        if ($startUtc !== null && $endUtc !== null) {
+            $duration = (new DateTimeImmutable($endUtc, $utcTz))->getTimestamp()
+                - (new DateTimeImmutable($startUtc, $utcTz))->getTimestamp();
+        }
+
+        if ($startUtc === $entry['start_time'] && $endUtc === $entry['end_time'] && ($endInput === '' || $endUtc !== null)) {
+            $duration = $entry['duration'];
+        }
+
+        if ($action === 'preview') {
+            header('Content-Type: application/json');
+            if ($startUtc === null || ($endInput !== '' && $endUtc === null)) {
+                $preview = 'Check the start and end times.';
+            } else {
+                $preview = entry_duration_text($duration);
+            }
+            echo json_encode($preview);
+            exit;
+        }
 
         if (!$projectCheck->fetch()) {
             $error = 'Please select a valid project.';
@@ -85,23 +166,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $error = 'Start time is required.';
         } elseif ($endInput !== '' && $endUtc === null) {
             $error = 'End time is invalid.';
-        } elseif ($endUtc !== null && strtotime($endUtc) < strtotime($startUtc)) {
+        } elseif ($duration !== null && $duration < 0) {
             $error = 'End time cannot be earlier than start time.';
         } else {
-            $duration = $endUtc !== null ? (strtotime($endUtc) - strtotime($startUtc)) : null;
-
-            $update = $pdo->prepare('
-                UPDATE time_records
-                SET project_id = :project_id,
-                    category_id = :category_id,
-                    job_id = NULL,
-                    start_time = :start_time,
-                    end_time = :end_time,
-                    duration = :duration,
-                    comment = :comment
-                WHERE id = :id AND user_id = :user_id
-            ');
-            $update->execute([
+            $saved = save_time_entry($pdo, [
                 ':project_id' => $project_id,
                 ':category_id' => $category_id,
                 ':start_time' => $startUtc,
@@ -111,16 +179,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 ':id' => $id,
                 ':user_id' => $user_id,
             ]);
-
-            header('Location: ' . add_query_arg($returnTo, 'updated', '1'));
-            exit;
+            if ($saved) {
+                header('Location: ' . add_query_arg($returnTo, 'updated', '1'));
+                exit;
+            }
+            $error = 'Stop your running timer before reopening this entry.';
         }
 
         $entry['project_id'] = $project_id;
         $entry['category_id'] = $category_id;
         $entry['start_time'] = $startUtc ?? $entry['start_time'];
         $entry['end_time'] = $endUtc;
-        $entry['duration'] = $endUtc !== null && $startUtc !== null ? (strtotime($endUtc) - strtotime($startUtc)) : null;
+        $entry['duration'] = $duration;
         $entry['comment'] = $comment;
     }
 }
@@ -171,19 +241,26 @@ render_layout_header();
             </select>
         </div>
 
-        <div class="col-md-6">
+        <div class="col-lg-4">
             <label for="start_time" class="form-label">Start time</label>
-            <input type="datetime-local" id="start_time" name="start_time" class="form-control" value="<?= htmlspecialchars(formatLocalTime($entry['start_time'])) ?>" required>
+            <input type="datetime-local" step="1" id="start_time" name="start_time" class="form-control" value="<?= htmlspecialchars(formatLocalTime($entry['start_time'], 'Y-m-d\TH:i:s')) ?>" required>
         </div>
 
-        <div class="col-md-6">
+        <div class="col-lg-4">
             <label for="end_time" class="form-label">End time</label>
-            <input type="datetime-local" id="end_time" name="end_time" class="form-control" value="<?= htmlspecialchars(formatLocalTime($entry['end_time'])) ?>">
+            <input type="datetime-local" step="1" id="end_time" name="end_time" class="form-control" value="<?= htmlspecialchars(formatLocalTime($entry['end_time'], 'Y-m-d\TH:i:s')) ?>">
             <div class="form-text">Leave blank if the timer is still running.</div>
         </div>
 
+        <div class="col-lg-4">
+            <label class="form-label" for="duration_preview">
+                <i class="fa-regular fa-clock me-1" aria-hidden="true"></i>Duration
+            </label>
+            <output class="form-control-plaintext" id="duration_preview" for="start_time end_time"><?= h(entry_duration_text($entry['duration'])) ?></output>
+        </div>
+
         <div class="col-12">
-            <label for="comment" class="form-label">Comment</label>
+            <label for="comment" class="visually-hidden">Comment</label>
             <textarea id="comment" name="comment" rows="5" class="form-control" <?= $stopped ? 'autofocus' : '' ?>><?= htmlspecialchars($entry['comment'] ?? '') ?></textarea>
         </div>
 

@@ -20,17 +20,19 @@ function secrets_root_path(string $path = ''): string {
 function start_session(array $config): void {
     if (session_status() === PHP_SESSION_ACTIVE) return;
     session_name($config['app']['session_name'] ?? 'tt_sess');
+    $lifetime = (int)($config['app']['session_lifetime'] ?? 0);
     session_set_cookie_params([
-        'lifetime' => $config['app']['session_lifetime'] ?? 0,
+        'lifetime' => $lifetime,
         'path' => '/',
         'secure' => $config['app']['session_secure'] ?? false,
         'httponly' => true,
         'samesite' => 'Lax',
     ]);
     session_start();
-    if (empty($_SESSION['__regenerated'])) {
-        session_regenerate_id(true);
-        $_SESSION['__regenerated'] = time();
+    // Enforce the same lifetime on the server, even before PHP collects old sessions.
+    $issuedAt = $_SESSION['__regenerated'] ?? null;
+    if (!is_int($issuedAt) || ($lifetime > 0 && time() - $issuedAt >= $lifetime)) {
+        clear_auth_session();
     }
 }
 
@@ -590,7 +592,7 @@ function pdo_connection_options(array $overrides = []): array {
         ? Pdo\Mysql::ATTR_INIT_COMMAND
         : PDO::MYSQL_ATTR_INIT_COMMAND;
 
-    $options[$initCommandAttr] = "SET sql_mode='STRICT_ALL_TABLES'";
+    $options[$initCommandAttr] = "SET sql_mode='STRICT_ALL_TABLES', time_zone='+00:00'";
 
     foreach ($overrides as $key => $value) {
         $options[$key] = $value;
@@ -674,7 +676,10 @@ function csrf_token(): string {
 }
 
 function csrf_check(): bool {
-    return isset($_POST['csrf']) && hash_equals($_SESSION['csrf'] ?? '', $_POST['csrf']);
+    $expected = $_SESSION['csrf'] ?? null;
+    $submitted = $_POST['csrf'] ?? null;
+    return is_string($expected) && $expected !== ''
+        && is_string($submitted) && hash_equals($expected, $submitted);
 }
 
 function rotate_csrf_token(): string {
@@ -1121,21 +1126,26 @@ function user_timezone_object(): DateTimeZone {
     return new DateTimeZone(user_timezone());
 }
 
-// Helper function to convert local datetime input to UTC format for database storage.
-// It returns null if the input is empty or invalid.
-function parse_local_datetime(?string $value, DateTimeZone $localTz, DateTimeZone $utcTz): ?string {
-    $value = trim((string)$value);
-    if ($value === '') {
+function parse_local_datetime(
+    string $value,
+    DateTimeZone $localTz,
+    DateTimeZone $utcTz,
+    ?string $originalUtc
+): ?string {
+    $format = strlen($value) === 16 ? 'Y-m-d\TH:i' : 'Y-m-d\TH:i:s';
+    $dt = DateTimeImmutable::createFromFormat('!' . $format, $value, $localTz);
+    if (!$dt || $dt->format($format) !== $value) {
         return null;
     }
 
-    $dt = DateTime::createFromFormat('Y-m-d\TH:i', $value, $localTz);
-    if (!$dt) {
-        return null;
+    // A local clock reading can represent two instants when daylight saving ends.
+    if ($originalUtc !== null) {
+        $original = new DateTimeImmutable($originalUtc, $utcTz);
+        if ($original->setTimezone($localTz)->format('Y-m-d H:i:s') === $dt->format('Y-m-d H:i:s')) {
+            return $originalUtc;
+        }
     }
-
-    $dt->setTimezone($utcTz);
-    return $dt->format('Y-m-d H:i:s');
+    return $dt->setTimezone($utcTz)->format('Y-m-d H:i:s');
 }
 
 function formatLocalTime($utc_time, $format = 'Y-m-d\TH:i') {
@@ -1207,21 +1217,44 @@ function buildTimeRecordsQuery($filters = []) {
         $params[':category_name'] = "%{$filters['category_name']}%";
     }
 
-    if (!empty($filters['start_date'])) {
-        $sql .= " AND tr.start_time >= :start";
-        $params[':start'] = $filters['start_date'] . ' 00:00:00';
+    $tz = user_timezone_object();
+    $utc = new DateTimeZone('UTC');
+    foreach (['start_date', 'end_date'] as $key) {
+        if (empty($filters[$key])) {
+            continue;
+        }
+        $value = $filters[$key];
+        $day = is_string($value) ? DateTimeImmutable::createFromFormat('!Y-m-d', $value, $tz) : false;
+        if (!$day || $day->format('Y-m-d') !== $value) {
+            $sql .= ' AND 1 = 0';
+            break;
+        }
+
+        if ($key === 'start_date') {
+            $sql .= ' AND tr.start_time >= :start';
+            $params[':start'] = $day->setTimezone($utc)->format('Y-m-d H:i:s');
+        } else {
+            $sql .= ' AND tr.start_time < :end';
+            $params[':end'] = $day->modify('+1 day')->setTimezone($utc)->format('Y-m-d H:i:s');
+        }
     }
-    if (!empty($filters['end_date'])) {
-        $sql .= " AND tr.start_time <= :end";
-        $params[':end'] = $filters['end_date'] . ' 23:59:59';
+
+    if (isset($filters['visible_ids'])) {
+        $placeholders = [];
+        foreach ($filters['visible_ids'] as $index => $id) {
+            $placeholder = ':visible_id_' . $index;
+            $placeholders[] = $placeholder;
+            $params[$placeholder] = $id;
+        }
+        $sql .= $placeholders ? ' AND tr.id IN (' . implode(', ', $placeholders) . ')' : ' AND 1 = 0';
     }
 
     if (isset($filters['limit']) && isset($filters['offset'])) {
-        $sql .= " ORDER BY tr.start_time DESC LIMIT :limit OFFSET :offset";
+        $sql .= " ORDER BY tr.start_time DESC, tr.id DESC LIMIT :limit OFFSET :offset";
         $params[':limit'] = (int)$filters['limit'];
         $params[':offset'] = (int)$filters['offset'];
     } else {
-        $sql .= " ORDER BY tr.start_time DESC";
+        $sql .= " ORDER BY tr.start_time DESC, tr.id DESC";
     }
 
     return [$sql, $params];
