@@ -55,10 +55,14 @@ def check(lab):
     expect(page.locator('#load_more')).to_have_count(0)
     expect(page.get_by_role('status').filter(has_text='No entries match these filters.')).to_be_visible()
     clear = page.get_by_role('link', name='Clear Filters', exact=True)
+    button_style = 'e => { const s = getComputedStyle(e); return [s.font, s.padding, s.borderRadius, s.backgroundColor]; }'
+    assert clear.evaluate(button_style) == page.locator('#entries_filter_form [type=submit]').evaluate(button_style)
     clear.focus()
     clear.press('Enter')
     expect(rows).to_have_count(15)
     rows.first.get_by_role('link', name='Edit').click()
+    label_font = 'e => getComputedStyle(e).font'
+    assert page.locator('label[for=duration_preview]').evaluate(label_font) == page.locator('label[for=end_time]').evaluate(label_font)
     preview = page.locator('#duration_preview')
     expect(preview).to_have_text('1 hour 0 minutes 0 seconds')
     page.fill('#end_time', '2026-03-08T03:01:00')

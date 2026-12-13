@@ -394,12 +394,6 @@
     color: #c9c9cc;
 }
 
-.entries-no-match .btn {
-    width: min(100%, 15rem);
-    padding-block: .875rem;
-    border-radius: 1rem;
-}
-
 .entries-no-match, #entries_filter_form, #entries_table, #load_more, [name="start_timer"],
 form:has(#duration_preview) {
     --app-button-action-bg: #096bac;

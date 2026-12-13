@@ -253,7 +253,7 @@ render_layout_header();
         </div>
 
         <div class="col-lg-4">
-            <label class="form-label fw-semibold" for="duration_preview">
+            <label class="form-label" for="duration_preview">
                 <i class="fa-regular fa-clock me-1" aria-hidden="true"></i>Duration
             </label>
             <output class="form-control-plaintext" id="duration_preview" for="start_time end_time"><?= h(entry_duration_text($entry['duration'])) ?></output>
