@@ -4,6 +4,10 @@
 ## Overview
 HourWise is a time tracking and timesheet app for freelancers who want a straightforward, reliable way to see where their time goes and generate reports.
 
+**New in v1.2.0**
+
+Switching timers now stops one entry and starts the next at the same instant. You can preview the duration before saving an edit, collapse filters on mobile, and use the same local dates for entries and CSV exports.
+
 If HourWise is useful to you, consider supporting ongoing development:
 
 [![Support HourWise](https://img.shields.io/badge/Donate-PayPal-00457C?style=for-the-badge&logo=paypal&logoColor=white)](https://www.paypal.com/donate/?hosted_button_id=UMQX59YYKESZN)
